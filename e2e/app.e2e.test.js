@@ -134,3 +134,16 @@ test('PWA: service worker caches every listed asset and the version is bumped fo
   const html = fs.readFileSync(path.join(ROOT, 'index.html'), 'utf8');
   for (const m of html.matchAll(/(?:src|href)="([^":]+\.(?:js|css|png|json))"/g)) assert.ok(fs.existsSync(path.join(ROOT, m[1])), `index.html references missing ${m[1]}`);
 });
+
+test('changing a vitamin dose keeps the old dose on past days', withPage({
+  state: { vitamins: [{ id: 'v1', name: 'D3', dose: '1', when: '', time: '', days: [0, 1, 2, 3, 4, 5, 6], created: '2020-01-01' }] },
+}, async page => {
+  const change = async dose => {
+    await page.evaluate(() => vitForm(S.vitamins[0]));
+    await page.fill('#vd', dose); await page.click('#ok'); await page.waitForTimeout(900);
+  };
+  await change('2'); await change('3');                          // two edits on the same day
+  assert.deepEqual(await state(page, '[doseOn(S.vitamins[0], shiftDay(today(), -1)), doseOn(S.vitamins[0], today()), doseOn(S.vitamins[0], shiftDay(today(), 1))]'), ['1', '3', '3']);
+  await page.evaluate(() => { tab = 'vit'; day = shiftDay(today(), -1); render(); });
+  assert.equal(await page.locator('[data-vit=v1] .sub').innerText(), '1');
+}));
