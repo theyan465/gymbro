@@ -256,7 +256,7 @@ function viewHome() {
       ${exs.length ? `<div class="sub" style="margin-bottom:10px">${exs.length} упр. · ${setsN} подходов · объём ${Math.round(vol)} кг</div><button class="btn ghost" data-go="train">Открыть тренировку</button>`
         : di.train ? `<div class="sub" style="margin-bottom:10px">${future ? 'По плану в этот день тренировка' : isToday ? 'По плану сегодня тренировка' : 'В этот день тренировка не записана'}</div><button class="btn" data-go="train">${ic('plus')}${isToday || future ? 'Начать' : 'Записать'}</button>` : `<div class="sub">${isToday ? 'Сегодня отдых — восстанавливайтесь. Если потренируетесь, день станет тренировочным.' : 'День отдыха.'}</div>`}</div>
     <div class="card"><h2><span>Витамины</span><span class="tag">${vdone} / ${due.length}</span></h2>
-      ${due.map(v => `<div class="vit ${vitTaken(v, d) ? 'on' : ''} ${lastVit === v.id ? 'pop' : ''}" data-hvit="${v.id}"><span class="chk">${ic('check')}</span><div class="main"><b>${esc(v.name)}</b><div class="sub">${[v.time, v.dose, v.when].filter(Boolean).map(esc).join(' · ') || '&nbsp;'}</div></div></div>`).join('') || `<div class="sub">На ${isToday ? 'сегодня' : 'этот день'} ничего не запланировано</div>`}</div>
+      ${due.map(v => `<div class="vit ${vitTaken(v, d) ? 'on' : ''} ${lastVit === v.id ? 'pop' : ''}" data-hvit="${v.id}"><span class="chk">${ic('check')}</span><div class="main"><b>${esc(v.name)}</b><div class="sub">${[v.time, doseOn(v, d), v.when].filter(Boolean).map(esc).join(' · ') || '&nbsp;'}</div></div></div>`).join('') || `<div class="sub">На ${isToday ? 'сегодня' : 'этот день'} ничего не запланировано</div>`}</div>
     <div class="card"><h2>Вес</h2><div class="wrow"><div>${w0 ? `<div class="big">${w0.weight}<small> кг</small></div><div class="dim">${dayWeight ? (w1 ? (w0.weight - w1.weight > 0 ? '+' : '') + r1(w0.weight - w1.weight) + ' кг с ' + fmtDay(w1.date) : 'замер ' + when) : 'последний замер: ' + fmtDay(w0.date)}</div>` : '<div class="dim">Пока нет замеров</div>'}</div><button class="btn ghost" id="hw">${ic('plus')}Записать</button></div></div>`;
   if (typeof coachBindHome === 'function') coachBindHome();
   document.querySelectorAll('[data-go]').forEach(e => e.onclick = () => goTab(e.dataset.go, d));
@@ -1272,6 +1272,13 @@ function saveAsTemplate() {
 const WD = ['Вс', 'Пн', 'Вт', 'Ср', 'Чт', 'Пт', 'Сб'], WD_ORDER = [1, 2, 3, 4, 5, 6, 0];
 const vitDue = (v, k) => v.created <= k && v.days.includes(wday(k));
 const vitTaken = (v, k) => (S.vitLog[k] || []).includes(v.id);
+// v.dose is the current dose; v.doseHist keeps earlier ones: { until, dose } = that dose applied to days before `until`
+const doseOn = (v, k) => { const h = (v.doseHist || []).find(x => k < x.until); return h ? h.dose : v.dose; };
+function setDose(v, dose) {
+  const t = today(), h = v.doseHist || [];
+  if (dose !== v.dose && v.created < t && !h.some(x => x.until === t)) v.doseHist = [...h, { until: t, dose: v.dose }];
+  v.dose = dose;
+}
 function toggleVit(id, k = day) {
   const a = S.vitLog[k] || (S.vitLog[k] = []), i = a.indexOf(id);
   i >= 0 ? a.splice(i, 1) : a.push(id);
@@ -1294,7 +1301,7 @@ function viewVit() {
   const due = S.vitamins.filter(v => vitDue(v, day)), other = S.vitamins.filter(v => !vitDue(v, day));
   const done = due.filter(v => vitTaken(v, day)).length, st = vitStreak();
   const row = (v, isDue) => `<div class="vit ${vitTaken(v, day) ? 'on' : ''} ${isDue ? '' : 'off'} ${lastVit === v.id ? 'pop' : ''}" data-vit="${v.id}">
-      <span class="chk">${ic('check')}</span><div class="main"><b>${esc(v.name)}</b><div class="sub">${[v.time, v.dose, v.when].filter(Boolean).map(esc).join(' · ') || '&nbsp;'}</div></div>
+      <span class="chk">${ic('check')}</span><div class="main"><b>${esc(v.name)}</b><div class="sub">${[v.time, doseOn(v, day), v.when].filter(Boolean).map(esc).join(' · ') || '&nbsp;'}</div></div>
       <button class="btn del" data-editvit="${v.id}" aria-label="Изменить">${ic('edit')}</button></div>`;
   // history: last 14 days
   const days = []; for (let i = 13; i >= 0; i--) days.push(shiftDay(today(), -i));
@@ -1342,7 +1349,7 @@ function vitForm(v) {
     $('#ok').onclick = () => {
       const name = $('#vn').value.trim(), ds = pickedDays(p); if (!name) return; if (!ds.length) return alert('Выберите хотя бы один день');
       const data = { name, dose: $('#vd').value.trim(), when: $('#vw').value.trim(), days: ds, time: $('#vtm').value };
-      if (v) Object.assign(v, data); else S.vitamins.push({ id: uid(), created: today(), ...data });
+      if (v) { setDose(v, data.dose); Object.assign(v, data); } else S.vitamins.push({ id: uid(), created: today(), ...data });
       save(); okBtn($('#ok'), () => { closeSheet(); render(); }, 'Витамин сохранён');
     };
     if (v) $('#del').onclick = () => { if (!confirm('Удалить витамин и его историю?')) return; S.vitamins = S.vitamins.filter(x => x.id !== v.id); Object.keys(S.vitLog).forEach(k => { S.vitLog[k] = S.vitLog[k].filter(i => i !== v.id); if (!S.vitLog[k].length) delete S.vitLog[k]; }); save(); closeSheet(); render(); };

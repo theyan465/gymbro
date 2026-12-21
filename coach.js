@@ -35,7 +35,7 @@ function cleanClient(D) {
     workouts: arr(D.workouts).map(w => ({ id: s0(w.id, 40), date: dt(w.date), exercises: arr(w.exercises).map(e => ({ name: s0(e.name, 80), sets: arr(e.sets).map(x => ({ w: n0(x.w), r: Math.round(n0(x.r)) })) })) })),
     exMuscle: {}, templates: [],
     body: arr(D.body).map(b => { const o = { id: s0(b.id, 40), date: dt(b.date) }; MEAS.forEach(([k]) => { if (b[k] > 0) o[k] = n0(b[k]); }); if (arr(b.photos).length) o.photos = arr(b.photos).map(x => s0(x, 200)).slice(0, 12); return o; }),
-    vitamins: arr(D.vitamins).map(v => ({ id: s0(v.id, 40), name: s0(v.name, 80), dose: s0(v.dose, 80), when: s0(v.when, 80), time: s0(v.time, 5), days: arr(v.days).map(Number).filter(d => d >= 0 && d <= 6), created: dt(v.created) })),
+    vitamins: arr(D.vitamins).map(v => ({ id: s0(v.id, 40), name: s0(v.name, 80), dose: s0(v.dose, 80), when: s0(v.when, 80), time: s0(v.time, 5), days: arr(v.days).map(Number).filter(d => d >= 0 && d <= 6), created: dt(v.created), doseHist: arr(v.doseHist).map(h => ({ until: dt(h.until), dose: s0(h.dose, 80) })) })),
     vitLog: Object.fromEntries(Object.entries(D.vitLog && typeof D.vitLog === 'object' ? D.vitLog : {}).map(([k, v]) => [dt(k), arr(v).map(x => s0(x, 40))])),
   };
 }
