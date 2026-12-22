@@ -616,3 +616,31 @@ a.vchip { color: var(--acc); background: color-mix(in srgb, var(--acc) 12%, tran
 .ssl { margin-top: 8px; }
 .pex.ssw span { padding-left: 4px; } .ssmark { font-style: normal; font-weight: 800; color: #f59e0b; margin-right: 6px; }
 .pex .vchip { margin-left: 8px; padding: 2px 9px; font-size: 11.5px; }
+
+/* ---- side insets: iPhone Duo side column with the clock, landscape notch (--sl/--sr are set in app.js) ---- */
+:root { --sl: env(safe-area-inset-left, 0px); --sr: env(safe-area-inset-right, 0px); }
+body { padding-left: var(--sl); padding-right: var(--sr); }
+#top { margin-left: calc(-1 * var(--sl)); margin-right: calc(-1 * var(--sr)); padding-left: calc(16px + var(--sl)); padding-right: calc(16px + var(--sr)); }
+#tabs { left: calc(10px + var(--sl) + var(--vvl, 0px)); right: calc(10px + var(--sr) + var(--vvr, 0px)); }
+#sheet { padding-left: var(--sl); padding-right: var(--sr); }
+#toast, #rest { left: calc(50% + (var(--sl) - var(--sr) + var(--vvl, 0px) - var(--vvr, 0px)) / 2); }
+#toast { max-width: calc(100vw - 32px - var(--sl) - var(--sr)); }
+#rest { max-width: calc(100vw - 24px - var(--sl) - var(--sr)); }
+@media (min-width: 720px) {
+  #top { padding-left: calc(var(--sl) + max(16px, (100% - 600px) / 2 + 16px)); padding-right: calc(var(--sr) + max(16px, (100% - 600px) / 2 + 16px)); }
+}
+@media (horizontal-viewport-segments: 2) {
+  #top { padding-left: calc(16px + var(--sl)); padding-right: calc(100vw - env(viewport-segment-right 0 0, 100vw) + 16px); }
+  #view { max-width: calc(env(viewport-segment-width 0 0, 100vw) - var(--sl)); }
+  html:not(.rail) #tabs { right: calc(100vw - env(viewport-segment-right 0 0, 100vw) + 10px + var(--vvr, 0px)); }
+}
+/* the tab bar stands in the side column; the clock and camera take its top ~160px */
+.rail #tabs { left: auto; right: calc((var(--sr) - 72px) / 2 + 4px + var(--vvr, 0px)); width: 72px; max-width: none; margin: 0; flex-direction: column; gap: 2px; padding: 6px 2px; max-height: calc(100vh - 190px - env(safe-area-inset-bottom)); }
+.rail #tabs button { flex: 0 1 60px; justify-content: center; padding: 6px 0 8px; }
+.rail #tabs button span { font-size: 10px; }
+.rail #view { padding-right: 8px; padding-bottom: calc(28px + env(safe-area-inset-bottom)); }
+.rail body::after { height: env(safe-area-inset-bottom); }
+.rail #toast { bottom: calc(16px + env(safe-area-inset-bottom) + var(--vvb, 0px)); }
+.rail #rest { bottom: calc(70px + env(safe-area-inset-bottom) + var(--vvb, 0px)); }
+@media (min-width: 720px) { .rail #view { padding-right: 16px; } }
+.rail #tabs button.on::after { bottom: 2px; }

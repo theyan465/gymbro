@@ -179,3 +179,41 @@ test('measurements en: own names are not translated, known ones are', withPage({
   await page.fill('#mn', 'Грудь на вдохе'); await page.click('#mok'); await page.waitForTimeout(600);
   assert.match(await page.locator('#sheet').innerText(), /Грудь на вдохе, cm/);
 }));
+
+// iPhone Duo: the clock and camera sit in an 84px column on the right edge
+const insets = async (page, top, right, bottom, left) => {
+  const c = await page.context().newCDPSession(page);
+  await c.send('Emulation.setSafeAreaInsetsOverride', { insets: { top, right, bottom, left } }); await page.waitForTimeout(300);
+};
+const box = (page, sel) => page.locator(sel).first().boundingBox();
+const isRail = page => page.evaluate(() => document.documentElement.classList.contains('rail'));
+
+test('iPhone Duo closed: content clear of the side column, tab bar stands in it under the clock', withPage({ width: 466, height: 678 }, async page => {
+  await insets(page, 0, 84, 34, 0);
+  assert.equal(await isRail(page), true);
+  for (const t of ['home', 'food', 'train', 'vit', 'stats', 'more']) {
+    await page.click(`[data-tab=${t}]`); await page.waitForTimeout(100);
+    const right = await page.evaluate(() => Math.max(...[...document.querySelectorAll('#top *, #view > *')].map(e => e.getBoundingClientRect().right)));
+    assert.ok(right <= 382, `${t}: content ends before the column (${right})`);
+  }
+  const b = await box(page, '#tabs');
+  assert.ok(b.x >= 382 && b.x + b.width <= 466, 'tab bar inside the column');
+  assert.ok(b.y >= 160 && b.y + b.height <= 678 - 34, 'tab bar between the clock and the home indicator');
+  await page.evaluate(() => calendarSheet(today().slice(0, 7))); await page.waitForTimeout(400);
+  const p = await box(page, '#sheet .panel'); assert.ok(p.x + p.width <= 382, 'sheet clear of the column');
+}));
+
+test('iPhone Duo: installed app that gets no inset still keeps clear of the clock; unfolding removes the column', withPage({}, async page => {
+  await page.evaluate(() => Object.defineProperty(navigator, 'standalone', { value: true, configurable: true }));
+  await page.setViewportSize({ width: 466, height: 678 }); await page.waitForTimeout(200);
+  assert.equal(await isRail(page), true);
+  await page.setViewportSize({ width: 867, height: 669 }); await page.waitForTimeout(200);
+  assert.equal(await isRail(page), false);
+}));
+
+test('ordinary iPhone: tab bar stays at the bottom, also in landscape', withPage({}, async page => {
+  await insets(page, 47, 0, 34, 0);
+  let b = await box(page, '#tabs'); assert.equal(await isRail(page), false); assert.ok(b.x === 10 && b.width === 370);
+  await page.setViewportSize({ width: 844, height: 390 }); await insets(page, 0, 59, 21, 59);
+  b = await box(page, '#tabs'); assert.equal(await isRail(page), false); assert.ok(b.width > b.height);
+}));
