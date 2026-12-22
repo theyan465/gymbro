@@ -7,7 +7,7 @@ const DEFAULTS = {
   trainDays: [1, 3, 5], dayType: {}, templates: [],
   wgoal: { mode: 'hold', rate: 0.5 }, schedule: {}, coachNutrition: null, coachTraining: null, coachTpl: { nutrition: [], training: [] }, coachApplied: [], exLinks: {},
   rest: { on: true, sec: 90, sound: true }, plates: { bar: 20, list: [25, 20, 15, 10, 5, 2.5, 1.25] }, exMuscle: {},
-  reminders: { on: false, vit: true, train: { on: true, time: '18:00' }, food: { on: true, time: '20:30' }, weigh: { on: false, day: 1, time: '08:00' } }, vitamins: [], vitLog: {}, workouts: [], body: [], updatedAt: 0,
+  reminders: { on: false, vit: true, train: { on: true, time: '18:00' }, food: { on: true, time: '20:30' }, weigh: { on: false, day: 1, time: '08:00' } }, vitamins: [], vitLog: {}, workouts: [], body: [], meas: null, updatedAt: 0,
 };
 const fresh = () => structuredClone(DEFAULTS);
 // search matches the stored (Russian) name and the name as shown in the current language
@@ -1430,21 +1430,90 @@ async function photoView(path, other) {
       if (!confirm('Удалить это фото?')) return;
       try { await sb.storage.from(PHOTO_BUCKET).remove([a.path]); } catch { /* record is removed anyway */ }
       const r = S.body.find(x => (x.photos || []).includes(a.path)); r.photos = r.photos.filter(x => x !== a.path); if (!r.photos.length) delete r.photos;
-      if (!MEAS.some(([k]) => r[k]) && !r.photos) S.body = S.body.filter(x => x !== r);
+      if (!measAll().some(m => r[m.k]) && !r.photos) S.body = S.body.filter(x => x !== r);
       save(); closeSheet(); render();
     };
   });
 }
 
 // ---------- body ----------
-const MEAS = [['weight', 'Вес, кг'], ['waist', 'Талия'], ['chest', 'Грудь'], ['hips', 'Бёдра'], ['armL', 'Бицепс левый'], ['armR', 'Бицепс правый'], ['thighL', 'Бедро левое'], ['thighR', 'Бедро правое']];
+// built-in measurements; the user's own list lives in S.meas = [{ k, n?, u?, off? }] (n = own name, off = no longer tracked)
+const MEAS = [['weight', 'Вес'], ['waist', 'Талия'], ['chest', 'Грудь'], ['hips', 'Бёдра'], ['armL', 'Бицепс левый'], ['armR', 'Бицепс правый'], ['thighL', 'Бедро левое'], ['thighR', 'Бедро правое']];
+const MEAS_MORE = [['Шея', 'см'], ['Плечи', 'см'], ['Живот', 'см'], ['Предплечье левое', 'см'], ['Предплечье правое', 'см'], ['Икра левая', 'см'], ['Икра правая', 'см'], ['Жир в теле', '%']];
+const MEAS_UNITS = ['см', 'мм', 'кг', '%'], MEAS_NAMES = [...MEAS.map(([, n]) => n), ...MEAS_MORE.map(([n]) => n)];
+function measDef(m) {
+  const b = MEAS.find(([k]) => k === m.k);
+  return { k: m.k, n: m.n || (b ? b[1] : ''), u: b ? (m.k === 'weight' ? 'кг' : 'см') : m.u || '', off: !!m.off && m.k !== 'weight', own: !b };
+}
+function measAll() {
+  const cfg = S.meas || [];
+  return [...cfg, ...MEAS.filter(([k]) => !cfg.some(m => m.k === k)).map(([k]) => ({ k }))].map(measDef);
+}
+const measOn = () => measAll().filter(m => !m.off);
+const measUsed = k => S.body.some(r => r[k]);
+// names typed by the user are never run through the dictionary; known ones are
+const measName = m => MEAS_NAMES.includes(m.n) ? m.n : `<span translate="no">${esc(m.n)}</span>`;
+const measLabel = m => measName(m) + (m.u ? ', ' + esc(m.u) : '');
+const measText = (r, defs) => defs.filter(m => r[m.k]).map(m => (m.k === 'weight' ? '' : measName(m) + ' ') + r[m.k] + (m.u ? ' ' + esc(m.u) : '')).join(' · ');
+// own names are copied into the records (r.mn = { key: [name, unit] }): a coach receives the records but not S.meas
+function measTag() {
+  const own = measAll().filter(m => m.own || !MEAS.some(([k, n]) => k === m.k && n === m.n));
+  S.body.forEach(r => { const has = own.filter(m => r[m.k]); if (has.length) r.mn = Object.fromEntries(has.map(m => [m.k, [m.n, m.u]])); else delete r.mn; });
+}
+function measSave(list) {
+  S.meas = list.map(({ k, n, u, off, own }) => { const b = MEAS.find(x => x[0] === k), o = { k }; if (!b || b[1] !== n) o.n = n; if (own) o.u = u; if (off) o.off = true; return o; });
+  if (list.some(m => m.off && m.k === statSel.m)) statSel.m = 'weight';
+  measTag(); save(); render();
+}
+// what we measure: add, rename, stop tracking, bring back. `back` returns to the measurement form
+function measSheet(back) {
+  const all = measAll(), off = all.filter(m => m.off), again = () => measSheet(back);
+  sheet(`<h2 class="sh">Что замеряем</h2>
+    ${all.filter(m => !m.off).map(m => `<div class="row"><div class="main"><b>${measLabel(m)}</b></div>${m.k === 'weight' ? '<span class="tag">всегда</span>' : `<button class="btn del" data-medit="${esc(m.k)}" aria-label="Изменить">${ic('edit')}</button><button class="btn del" data-moff="${esc(m.k)}" aria-label="Убрать">${ic('x')}</button>`}</div>`).join('')}
+    <button class="btn ghost full" id="madd" style="margin-top:12px">${ic('plus')}Добавить замер</button>
+    ${off.length ? `<label>Не отслеживаем</label><div class="dim small">Старые значения остаются в истории.</div>${off.map(m => `<div class="row"><div class="main dim">${measLabel(m)}</div><button class="btn sm ghost" data-mon="${esc(m.k)}">Вернуть</button></div>`).join('')}` : ''}
+    <div class="btns" style="margin-top:14px"><button class="btn" id="mdone">Готово</button></div>`, p => {
+    p.querySelectorAll('[data-medit]').forEach(b => b.onclick = () => measForm(all.find(m => m.k === b.dataset.medit), again));
+    p.querySelectorAll('[data-moff]').forEach(b => b.onclick = () => {
+      const m = all.find(x => x.k === b.dataset.moff);
+      // an own measurement without any values has nothing to keep
+      measSave(m.own && !measUsed(m.k) ? all.filter(x => x !== m) : all.map(x => x === m ? { ...x, off: true } : x)); again();
+    });
+    p.querySelectorAll('[data-mon]').forEach(b => b.onclick = () => { measSave(all.map(x => x.k === b.dataset.mon ? { ...x, off: false } : x)); again(); });
+    $('#madd').onclick = () => measForm(null, again);
+    $('#mdone').onclick = back || closeSheet;
+  });
+}
+function measForm(m, done) {
+  const all = measAll(), known = (v, list) => list.find(x => x === v || tx(x) === v) || v, units = !m || m.own;
+  const more = m ? [] : MEAS_MORE.filter(([n]) => !all.some(x => x.n === n && !x.off));
+  sheet(`<h2 class="sh">${m ? 'Изменить замер' : 'Новый замер'}</h2>
+    ${more.length ? `<div class="chips" style="flex-wrap:wrap">${more.map(([n], i) => `<button class="chip" data-msug="${i}">${n}</button>`).join('')}</div>` : ''}
+    <label>Название</label><input id="mn" maxlength="40" autocomplete="off" value="${esc(m ? tx(m.n) : '')}" placeholder="Например: Шея">
+    ${units ? `<label>Единица измерения</label><input id="mu" maxlength="10" autocomplete="off" value="${esc(tx(m ? m.u : 'см'))}">
+    <div class="chips" style="margin-top:6px">${MEAS_UNITS.map(u => `<button class="chip" data-mu="${u}">${u}</button>`).join('')}</div>` : ''}
+    <div class="btns" style="margin-top:14px"><button class="btn" id="mok">Сохранить</button><button class="btn ghost" id="mcancel">Отмена</button></div>`, p => {
+    p.querySelectorAll('[data-msug]').forEach(b => b.onclick = () => { const [n, u] = more[+b.dataset.msug]; $('#mn').value = tx(n); $('#mu').value = tx(u); });
+    p.querySelectorAll('[data-mu]').forEach(b => b.onclick = () => { $('#mu').value = tx(b.dataset.mu); });
+    $('#mcancel').onclick = done;
+    $('#mok').onclick = () => {
+      const n = known($('#mn').value.trim(), MEAS_NAMES), u = units ? known($('#mu').value.trim(), MEAS_UNITS) : m.u; if (!n) return $('#mn').focus();
+      const same = all.find(x => x.n.toLowerCase() === n.toLowerCase() && !(m && x.k === m.k));
+      if (same && (m || !same.off)) return toast('Такой замер уже есть');
+      if (same && same.u !== u) return toast('Такой замер есть в списке «Не отслеживаем» с другой единицей');
+      measSave(m ? all.map(x => x.k === m.k ? { ...x, n, u } : x) : same ? all.map(x => x === same ? { ...x, off: false } : x) : [...all, { k: 'c_' + uid(), n, u, own: true }]);
+      okBtn($('#mok'), done, 'Список замеров обновлён');
+    };
+  });
+}
 let statView = 'charts';
 const seg = () => `<div class="seg"><button class="${statView === 'charts' ? 'on' : ''}" data-sv="charts">Графики</button><button class="${statView === 'muscle' ? 'on' : ''}" data-sv="muscle">Мышцы</button><button class="${statView === 'body' ? 'on' : ''}" data-sv="body">Замеры</button></div>`;
 const bindSeg = () => document.querySelectorAll('[data-sv]').forEach(b => b.onclick = () => { statView = b.dataset.sv; animate = true; render(); });
-function bodySheet(date) {
+function bodySheet(date, draft) {
   const last = [...S.body].sort((a, b) => b.date.localeCompare(a.date))[0] || {}, d = typeof date === 'string' ? date : today(), canPhoto = !!(sb && user), cur = S.body.find(x => x.date === d) || {};
-  let pend = [];
-  sheet(`<h2 class="sh">Замер · ${fmtDay(d)}</h2><div class="grid2">${MEAS.map(([k, n]) => `<div><label>${n}${k === 'weight' ? '' : ', см'}</label><input inputmode="decimal" data-m="${k}" value="${cur[k] || ''}" placeholder="${last[k] || ''}"></div>`).join('')}</div>
+  const pend = draft ? draft.pend : [], val = k => draft && draft.vals[k] !== undefined ? draft.vals[k] : cur[k] || '';
+  sheet(`<h2 class="sh">Замер · ${fmtDay(d)}</h2><div class="grid2">${measOn().map(m => `<div><label>${measLabel(m)}</label><input inputmode="decimal" data-m="${esc(m.k)}" value="${esc(val(m.k))}" placeholder="${last[m.k] || ''}"></div>`).join('')}</div>
+    <button class="btn sm ghost" id="mset" style="margin-top:12px">${ic('sliders')}Настроить замеры</button>
     <label>Фото прогресса <small class="dim">— необязательно</small></label>
     ${canPhoto ? `${photoPicker('pp')}<div id="pthumbs" class="thumbs"></div>` : '<div class="dim small">Фото доступны после входа в аккаунт.</div>'}
     <div class="btns" style="margin-top:14px"><button class="btn" id="ok">Сохранить</button></div>`, p => {
@@ -1452,10 +1521,13 @@ function bodySheet(date) {
       $('#pthumbs').innerHTML = pend.map((x, i) => `<div class="th" style="background-image:url(${x.url})"><button data-rmp="${i}" aria-label="Убрать">${ic('x')}</button></div>`).join('');
       p.querySelectorAll('[data-rmp]').forEach(b => b.onclick = () => { URL.revokeObjectURL(pend[+b.dataset.rmp].url); pend.splice(+b.dataset.rmp, 1); drawThumbs(); });
     };
+    // what is already typed (and the picked photos) survives a visit to the settings
+    $('#mset').onclick = () => { const vals = {}; p.querySelectorAll('[data-m]').forEach(i => { vals[i.dataset.m] = i.value; }); measSheet(() => bodySheet(d, { vals, pend })); };
+    if (canPhoto && pend.length) drawThumbs();
     if (canPhoto) bindPicker('pp', async f => { try { const blob = await compressImage(f); pend.push({ blob, url: URL.createObjectURL(blob) }); drawThumbs(); } catch (e) { toast('Не удалось обработать фото'); } });
     $('#ok').onclick = async () => {
       const rec = { id: uid(), date: d }; let any = false;
-      document.querySelectorAll('[data-m]').forEach(i => { const v = num(i.value); if (v > 0) { rec[i.dataset.m] = v; any = true; } });
+      p.querySelectorAll('[data-m]').forEach(i => { const v = num(i.value); if (v > 0) { rec[i.dataset.m] = v; any = true; } });
       if (!any && !pend.length) return;
       const paths = [];
       if (pend.length) {
@@ -1471,13 +1543,13 @@ function bodySheet(date) {
       const ex = S.body.find(b => b.date === d);
       if (ex) { const keep = ex.photos || []; Object.assign(ex, rec, { id: ex.id }); if (keep.length || paths.length) ex.photos = [...keep, ...paths]; }
       else { if (paths.length) rec.photos = paths; S.body.push(rec); }
-      save(); okBtn($('#ok'), () => { closeSheet(); render(); }, paths.length ? 'Замер и фото сохранены' : 'Замер сохранён');
+      measTag(); save(); okBtn($('#ok'), () => { closeSheet(); render(); }, paths.length ? 'Замер и фото сохранены' : 'Замер сохранён');
     };
   });
 }
 function viewBody() {
   const rows = [...S.body].sort((a, b) => b.date.localeCompare(a.date)), photos = allPhotos();
-  const meas = r => MEAS.filter(([k]) => r[k]).map(([k, n]) => (k === 'weight' ? '' : n + ' ') + r[k] + (k === 'weight' ? ' кг' : ' см')).join(' · ');
+  const defs = measAll(), meas = r => measText(r, defs);
   $('#view').innerHTML = seg() + `<button class="btn full" id="addB">${ic('plus')}Замер и фото</button>
     ${photos.length ? `<div class="card"><h2>Фото прогресса <button class="btn sm ghost" id="pcmp">${ic('copy')}Сравнить</button></h2><div class="strip">${photos.map(x => `<button class="ph" data-ph="${x.path}"><span>${esc(fmtDay(x.date))}</span></button>`).join('')}</div></div>` : ''}
     <div class="card"><h2>История</h2>${rows.length ? rows.map(r => `<div class="row pick" data-editb="${r.date}"><div class="main"><b>${fmtDay(r.date)}</b><div class="sub">${meas(r) || 'Только фото'}</div>${r.photos && r.photos.length ? `<div class="thumbs sm">${r.photos.map(p => `<button class="th" data-ph="${p}"></button>`).join('')}</div>` : ''}</div><button class="btn del" data-delb="${r.id}">${ic('x')}</button></div>`).join('') : '<div class="empty">Нет замеров</div>'}</div>`;
@@ -1559,13 +1631,14 @@ function viewStats() {
   if (statView === 'body') return viewBody();
   if (statView === 'muscle') return viewMuscle();
   const names = exNames(); if (!statSel.ex || !names.includes(statSel.ex)) statSel.ex = names[0] || null;
+  if (!measOn().some(m => m.k === statSel.m)) statSel.m = 'weight';
   $('#view').innerHTML = seg() + adaptCard() + `
-    <div class="card"><h2>Вес и замеры</h2><div class="chips">${MEAS.map(([k, n]) => `<button class="chip ${statSel.m === k ? 'on' : ''}" data-m="${k}">${n.replace(', кг', '')}</button>`).join('')}</div><canvas class="chart" id="c1"></canvas><div id="wtr" class="sub dim"></div></div>
+    <div class="card"><h2>Вес и замеры <button class="btn sm ghost" id="mcfg">${ic('sliders')}Настроить</button></h2><div class="chips">${measOn().map(m => `<button class="chip ${statSel.m === m.k ? 'on' : ''}" data-m="${esc(m.k)}">${measName(m)}</button>`).join('')}</div><canvas class="chart" id="c1"></canvas><div id="wtr" class="sub dim"></div></div>
     <div class="card"><h2>Калории за 14 дней <small>цель сегодня ${goalFor(today()).kcal}</small></h2><canvas class="chart" id="c2"></canvas></div>
     <div class="card"><h2>Упражнение</h2>${names.length ? `<div class="chips">${names.map(n => `<button class="chip ${statSel.ex === n ? 'on' : ''}" data-e="${esc(n)}">${esc(n)}</button>`).join('')}</div>
       <div class="dim" style="margin:4px 0">Расчётный 1ПМ (лучший подход за день), кг</div><canvas class="chart" id="c3"></canvas>
       <div class="dim" style="margin:4px 0">Объём за тренировку, кг</div><canvas class="chart" id="c4"></canvas><div id="prs" class="sub dim"></div>` : '<div class="empty">Нет данных по тренировкам</div>'}</div>`;
-  bindSeg(); bindAdapt();
+  bindSeg(); bindAdapt(); $('#mcfg').onclick = () => measSheet();
   document.querySelectorAll('[data-m]').forEach(b => b.onclick = () => { statSel.m = b.dataset.m; render(); });
   document.querySelectorAll('[data-e]').forEach(b => b.onclick = () => { statSel.ex = b.dataset.e; render(); });
   const isW = statSel.m === 'weight', trd = isW ? weightTrend() : [];
