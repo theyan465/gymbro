@@ -134,3 +134,48 @@ test('PWA: service worker caches every listed asset and the version is bumped fo
   const html = fs.readFileSync(path.join(ROOT, 'index.html'), 'utf8');
   for (const m of html.matchAll(/(?:src|href)="([^":]+\.(?:js|css|png|json))"/g)) assert.ok(fs.existsSync(path.join(ROOT, m[1])), `index.html references missing ${m[1]}`);
 });
+
+test('measurements: add, rename, remove, bring back; typed values and history survive', withPage({
+  state: { body: [{ id: 'b1', date: '2026-01-10', weight: 80, waist: 90 }] },
+}, async page => {
+  await page.evaluate(() => { tab = 'stats'; render(); bodySheet(); });   // over the charts, which have their own settings button
+  await page.fill('#sheet [data-m=weight]', '81');
+  await page.click('#mset');
+  assert.equal(await page.locator('[data-moff=weight]').count(), 0);   // weight cannot be removed
+  await page.click('[data-moff=waist]');
+  await page.click('#madd'); await page.fill('#mn', 'талия'); await page.fill('#mu', 'мм'); await page.click('#mok');
+  assert.equal(await page.locator('#mok').count(), 1);                 // same name, other unit: refused
+  await page.fill('#mn', '<b>Шея</b> сзади'); await page.fill('#mu', 'см'); await page.click('#mok'); await page.waitForTimeout(600);
+  await page.click('[data-medit=chest]'); await page.fill('#mn', 'Грудь на вдохе'); await page.click('#mok'); await page.waitForTimeout(600);
+  await page.click('#mdone');
+  assert.equal(await page.inputValue('#sheet [data-m=weight]'), '81');        // the draft is kept
+  assert.equal(await page.locator('#sheet [data-m=waist]').count(), 0);
+  await page.fill('#sheet [data-m^=c_]', '38,5'); await page.fill('#sheet [data-m=chest]', '101');
+  await page.click('#ok'); await page.waitForTimeout(700);
+  await page.evaluate(() => { tab = 'stats'; statView = 'body'; render(); });
+  const h = await page.locator('#view').innerText();
+  assert.match(h, /81 кг/); assert.match(h, /<b>Шея<\/b> сзади 38\.5 см/); assert.match(h, /Грудь на вдохе 101 см/); assert.match(h, /Талия 90 см/);
+  await page.evaluate(() => { statView = 'charts'; render(); });
+  assert.doesNotMatch(await page.locator('#view .chips').first().innerText(), /Талия/);
+  await page.click('#mcfg'); await page.click('[data-moff^=c_]'); await page.click('[data-mon=waist]');
+  assert.equal(await page.locator('[data-mon^=c_]').count(), 1);       // has values: kept in the list
+  await page.click('[data-medit=waist]'); await page.fill('#mn', 'Пояс'); await page.click('#mok'); await page.waitForTimeout(600);
+  // a coach gets only the records: names must be readable from them
+  const coach = await page.evaluate(() => { const b = cleanClient(JSON.parse(JSON.stringify({ body: S.body }))).body; return b.map(r => measText(r, clientMeas(b))).join('\n'); });
+  assert.match(coach, /сзади<\/span> 38\.5 см/); assert.match(coach, /Пояс<\/span> 90 см/); assert.doesNotMatch(coach, /<b>/);
+  // and can record them for the client
+  assert.equal(await page.evaluate(() => { const k = measAll().find(m => m.own).k; entryApply({ kind: 'body', data: { date: today(), [k]: 39 } }); return S.body.find(b => b.date === today())[k]; }), 39);
+  await page.evaluate(() => { S = Object.assign(fresh(), JSON.parse(localStorage.getItem(KEY))); });   // as after a restart
+  assert.deepEqual(await state(page, 'measOn().map(m => m.n).slice(0, 3)'), ['Вес', 'Пояс', 'Грудь на вдохе']);
+}));
+
+test('measurements en: own names are not translated, known ones are', withPage({ lang: 'en' }, async page => {
+  await page.evaluate(() => measSheet()); await page.click('#madd');
+  await page.click('[data-msug="0"]'); assert.equal(await page.inputValue('#mn'), 'Neck');
+  await page.click('#mok'); await page.waitForTimeout(600);
+  assert.deepEqual(await state(page, 'S.meas.filter(m => m.u).map(m => [m.n, m.u])'), [['Шея', 'см']]);
+  assert.doesNotMatch(await page.locator('#sheet').innerText(), /[А-Яа-яЁё]/);
+  await page.click('#madd'); await page.waitForTimeout(100); assert.doesNotMatch(await page.locator('#sheet').innerText(), /[А-Яа-яЁё]/);
+  await page.fill('#mn', 'Грудь на вдохе'); await page.click('#mok'); await page.waitForTimeout(600);
+  assert.match(await page.locator('#sheet').innerText(), /Грудь на вдохе, cm/);
+}));

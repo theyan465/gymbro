@@ -26,6 +26,17 @@ function planClean(p) {
   }
   o.notes = s0(P.notes, 4000); return { ...p, payload: o, title: s0(p.title, 120), note: s0(p.note, 4000) };
 }
+// the client's own measurements: names and units travel inside the records (see measTag in app.js)
+function measNames(b, o) {
+  Object.entries(b.mn && typeof b.mn === 'object' ? b.mn : {}).slice(0, 60).forEach(([k, v]) => {
+    const own = /^c_[a-z0-9]{1,30}$/.test(k); if (!Array.isArray(v) || !s0(v[0], 40) || !(own || MEAS.some(m => m[0] === k)) || !(b[k] > 0)) return;
+    o[k] = n0(b[k]); (o.mn = o.mn || {})[k] = [s0(v[0], 40), s0(v[1], 10)];
+  });
+}
+function clientMeas(body) {
+  const mn = Object.assign({}, ...body.slice().sort((a, b) => a.date.localeCompare(b.date)).map(b => b.mn || {}));
+  return [...MEAS.map(([k]) => k), ...Object.keys(mn).filter(k => k.startsWith('c_'))].map(k => measDef({ k, n: mn[k] && mn[k][0], u: mn[k] && mn[k][1] }));
+}
 function cleanClient(D) {
   D = D && typeof D === 'object' ? D : {}; const arr = x => Array.isArray(x) ? x : [], dt = v => /^\d{4}-\d{2}-\d{2}$/.test(v) ? v : '2000-01-01', goal = x => x && typeof x === 'object' ? { kcal: n0(x.kcal), p: n0(x.p), f: n0(x.f), c: n0(x.c) } : { kcal: 0, p: 0, f: 0, c: 0 };
   return {
@@ -34,7 +45,7 @@ function cleanClient(D) {
     dayType: Object.fromEntries(Object.entries(D.dayType && typeof D.dayType === 'object' ? D.dayType : {}).map(([k, v]) => [dt(k), !!v])),
     workouts: arr(D.workouts).map(w => ({ id: s0(w.id, 40), date: dt(w.date), exercises: arr(w.exercises).map(e => ({ name: s0(e.name, 80), sets: arr(e.sets).map(x => ({ w: n0(x.w), r: Math.round(n0(x.r)) })) })) })),
     exMuscle: {}, templates: [],
-    body: arr(D.body).map(b => { const o = { id: s0(b.id, 40), date: dt(b.date) }; MEAS.forEach(([k]) => { if (b[k] > 0) o[k] = n0(b[k]); }); if (arr(b.photos).length) o.photos = arr(b.photos).map(x => s0(x, 200)).slice(0, 12); return o; }),
+    body: arr(D.body).map(b => { const o = { id: s0(b.id, 40), date: dt(b.date) }; MEAS.forEach(([k]) => { if (b[k] > 0) o[k] = n0(b[k]); }); measNames(b, o); if (arr(b.photos).length) o.photos = arr(b.photos).map(x => s0(x, 200)).slice(0, 12); return o; }),
     vitamins: arr(D.vitamins).map(v => ({ id: s0(v.id, 40), name: s0(v.name, 80), dose: s0(v.dose, 80), when: s0(v.when, 80), time: s0(v.time, 5), days: arr(v.days).map(Number).filter(d => d >= 0 && d <= 6), created: dt(v.created) })),
     vitLog: Object.fromEntries(Object.entries(D.vitLog && typeof D.vitLog === 'object' ? D.vitLog : {}).map(([k, v]) => [dt(k), arr(v).map(x => s0(x, 40))])),
   };
@@ -430,10 +441,10 @@ function coachClientView() {
   } else if (CO.tab === 'body') {
     if (!sh.body) body = lock('Замеры тела'); else {
       const R = withS(D, () => ({ trend: weightTrend(), raw: D.body.filter(b => b.weight).map(b => ({ x: ts(b.date), y: b.weight })).sort((a, b) => a.x - b.x), rows: D.body.slice().sort((a, b) => b.date.localeCompare(a.date)).slice(0, 10) }));
-      const photos = D.body.flatMap(b => (b.photos || []).filter(p => p.startsWith(c.client_id + '/')).map(path => ({ path, date: b.date }))).sort((a, b) => b.date.localeCompare(a.date));
+      const defs = clientMeas(D.body), photos = D.body.flatMap(b => (b.photos || []).filter(p => p.startsWith(c.client_id + '/')).map(path => ({ path, date: b.date }))).sort((a, b) => b.date.localeCompare(a.date));
       body = `<div class="card"><h2>Вес</h2><canvas class="chart" id="cw"></canvas><div class="sub dim">${R.trend.length ? `<span style="color:var(--acc)">●</span> тренд ${r1(R.trend[R.trend.length - 1].y)} кг · точки — взвешивания` : 'Нет замеров веса'}</div></div>
         ${sh.photos && photos.length ? `<div class="card"><h2>Фото прогресса <button class="btn sm ghost" id="cph2">${ic('copy')}Сравнить</button></h2><div class="strip">${photos.map(x => `<button class="ph" data-cph="${esc(x.path)}"><span>${esc(dayLabel(x.date))}</span></button>`).join('')}</div></div>` : sh.photos ? '' : `<div class="card"><div class="sub dim">Фото подопечный не открыл.</div></div>`}
-        <div class="card"><h2>Замеры</h2>${R.rows.map(r => `<div class="row"><div class="main"><b>${esc(dayLabel(r.date))}</b><div class="sub">${MEAS.filter(([k]) => r[k]).map(([k, n]) => (k === 'weight' ? '' : n + ' ') + r[k] + (k === 'weight' ? ' кг' : ' см')).join(' · ') || 'Только фото'}</div></div></div>`).join('') || '<div class="empty">Нет замеров</div>'}</div>`;
+        <div class="card"><h2>Замеры</h2>${R.rows.map(r => `<div class="row"><div class="main"><b>${esc(dayLabel(r.date))}</b><div class="sub">${measText(r, defs) || 'Только фото'}</div></div></div>`).join('') || '<div class="empty">Нет замеров</div>'}</div>`;
       after = () => {
         chart($('#cw'), R.raw, { color: '#60a5fa', dotsOnly: true, extra: R.trend, extraColor: '#34d399' });
         if (photos.length) {
@@ -640,8 +651,8 @@ function entryApply(e) {
     w.exercises.push(...exs); return true;
   }
   if (e.kind === 'body') {
-    const rec = {}; MEAS.forEach(([m]) => { const v = n0(d[m]); if (v > 0) rec[m] = Math.min(v, 999); }); if (!Object.keys(rec).length) return false;
-    const ex = S.body.find(b => b.date === k); if (ex) Object.assign(ex, rec); else S.body.push({ id: uid(), date: k, ...rec }); return true;
+    const rec = {}; measAll().forEach(m => { const v = n0(d[m.k]); if (v > 0) rec[m.k] = Math.min(v, 999); }); if (!Object.keys(rec).length) return false;
+    const ex = S.body.find(b => b.date === k); if (ex) Object.assign(ex, rec); else S.body.push({ id: uid(), date: k, ...rec }); measTag(); return true;
   }
   return false;
 }
@@ -704,7 +715,7 @@ function recMeal(c) {
   });
 }
 function recBody2(c) {
-  sheet(`<h2 class="sh">Замеры · ${esc(c.name)}</h2>${recDate('rdt')}<div class="grid2">${MEAS.map(([k, n]) => `<div><label>${n}</label><input inputmode="decimal" data-rm="${k}"></div>`).join('')}</div>
+  sheet(`<h2 class="sh">Замеры · ${esc(c.name)}</h2>${recDate('rdt')}<div class="grid2">${clientMeas(cleanClient(c.data).body).map(m => `<div><label>${measLabel(m)}</label><input inputmode="decimal" data-rm="${m.k}"></div>`).join('')}</div>
     <div class="btns" style="margin-top:14px"><button class="btn" id="rok">${ic('right')}Записать</button></div>`, () => {
     $('#rok').onclick = () => {
       const data = { date: $('#rdt').value || today() }; let any = false; document.querySelectorAll('[data-rm]').forEach(i => { const v = num(i.value); if (v > 0) { data[i.dataset.rm] = v; any = true; } });
