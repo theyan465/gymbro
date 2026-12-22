@@ -141,6 +141,28 @@ if (window.visualViewport) {
   vv.addEventListener('resize', fit); vv.addEventListener('scroll', fit); fit();
   document.addEventListener('focusin', e => { if (e.target.closest && e.target.closest('#sheet .panel') && /^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName)) setTimeout(() => { fit(); try { e.target.scrollIntoView({ block: 'center', behavior: 'smooth' }); } catch { /* old browser */ } }, 320); });
 }
+// side column with the system clock (iPhone Duo: status bar and camera sit in an 84px column on the right edge, not on top).
+// --sl/--sr = side insets; html.rail = the tab bar stands in that column, under the clock.
+{
+  const root = document.documentElement, probe = document.createElement('div');
+  probe.style.cssText = 'position:fixed;top:0;left:0;height:0;visibility:hidden;pointer-events:none;box-sizing:content-box;width:0;padding-left:env(safe-area-inset-left);padding-right:env(safe-area-inset-right)';
+  document.body.appendChild(probe);
+  let lastW = window.innerWidth, chartT = null;
+  const column = () => {
+    const cs = getComputedStyle(probe), l = parseFloat(cs.paddingLeft) || 0, W = window.innerWidth, H = window.innerHeight;
+    let r = parseFloat(cs.paddingRight) || 0;
+    // installed app on the closed Duo drawn full width (466) while iOS reports no inset: the clock is still there
+    if (!r && window.navigator.standalone && W === 466 && H > W) r = 84;
+    root.style.setProperty('--sl', l + 'px'); root.style.setProperty('--sr', r + 'px');
+    root.classList.toggle('rail', r >= 72 && r - l >= 40 && H >= 560); // notched iPhones in landscape: about 60 on both sides, no rail
+    if (W !== lastW) { // folded, unfolded or rotated: charts are bitmaps, draw them again for the new width
+      lastW = W; clearTimeout(chartT); chartT = setTimeout(() => { if (tab === 'stats' && $('#sheet').hidden) render(); }, 200);
+    }
+  };
+  window.addEventListener('resize', column); window.addEventListener('orientationchange', () => setTimeout(column, 300));
+  if (window.ResizeObserver) new ResizeObserver(column).observe(probe, { box: 'border-box' }); // insets can change without a resize
+  column();
+}
 function closeSheet() { document.documentElement.classList.remove('sheet-open'); $('#sheet').hidden = true; $('#sheet .panel').innerHTML = ''; stopScanner(); }
 $('#sheet').addEventListener('click', e => { if (e.target.id === 'sheet') closeSheet(); });
 
